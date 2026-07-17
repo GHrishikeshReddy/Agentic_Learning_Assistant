@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>The Study Atlas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+  <div class="grain"></div>
+
+  <header class="masthead">
+    <span class="masthead-eyebrow">Vol. I — Field Guide to Any Subject</span>
+    <h1 class="masthead-title">The Study Atlas</h1>
+    <p class="masthead-sub">Give it a subject. It charts the territory, then hands you videos and notes for every corner of it.</p>
+  </header>
+
+  <section class="search-section" id="search-section">
+    <form id="search-form" autocomplete="off">
+      <label for="topic-input" class="search-label">What are you learning today?</label>
+      <div class="search-row">
+        <input
+          id="topic-input"
+          name="topic-input"
+          type="text"
+          placeholder="e.g. Distributed Systems, Immunology, Baroque Music…"
+          required
+        />
+        <button type="submit" id="submit-btn">
+          <span>Chart it</span>
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <div id="status-bar" class="status-bar hidden"></div>
+
+  <main id="results" class="results hidden">
+    <div id="topics-container" class="topics-container"></div>
+  </main>
+
+  <div id="empty-state" class="empty-state hidden">
+    <p>No subtopics came back for that one. Try rephrasing the subject, or a broader term.</p>
+  </div>
+
+  <!-- Modal for videos / notes -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <button id="modal-close" class="modal-close" aria-label="Close">×</button>
+      <div id="modal-header" class="modal-header"></div>
+      <div id="modal-content" class="modal-content"></div>
+    </div>
+  </div>
+
+  <script src="/static/script.js"></script>
+</body>
+</html>
