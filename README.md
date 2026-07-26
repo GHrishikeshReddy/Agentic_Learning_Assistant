@@ -1,465 +1,228 @@
-# Agentic Learning Assistant
+# Agentic Learning Assistant (The Study Atlas)
 
-An AI-powered learning assistant that automatically creates a structured learning path for any topic.
-
-Instead of simply searching the web, the assistant behaves like a teacher:
-
-1. Breaks a topic into an ordered learning roadmap.
-2. Recommends the best educational YouTube videos for every subtopic.
-3. Generates grounded notes using a RAG-powered Notes Agent.
-4. Provides everything through a simple web interface built with HTML, CSS, JavaScript and FastAPI.
+An AI-powered learning assistant and interactive field guide that automatically creates structured learning paths, recommends high-yield educational YouTube tutorials, generates grounded RAG study notes, and syncs user learning history to **MongoDB Atlas**.
 
 ---
 
-# Demo Workflow
+## 🌟 Key Features
 
-```
-User enters:
-    Machine Learning
-
-            │
-            ▼
-
-Generate Ordered Subtopics
-            │
-            ▼
-
-Select a Topic
-            │
-            ▼
-
-Choose a Mini Topic
-      ┌───────────────┐
-      │               │
-      ▼               ▼
-
-Best Videos      Generate Notes
-      │               │
-      ▼               ▼
-
-LLM Ranked      Grounded RAG Notes
-Recommendations
-```
-
----
-
-# Features
-
-## 1. Intelligent Topic Breakdown
-
-Given a learning topic, the assistant uses an LLM to generate an ordered roadmap instead of an alphabetical list.
-
-Example:
-
+### 1. Intelligent Topic Breakdown
+Given any learning topic, the assistant uses an LLM to generate an ordered, logical roadmap instead of an arbitrary list:
 ```
 Machine Learning
-
 ├── Mathematics
-│     ├── Linear Algebra
-│     ├── Calculus
-│     └── Probability
-│
+│   ├── Linear Algebra
+│   └── Calculus
 ├── Supervised Learning
-│
-├── Unsupervised Learning
-│
-├── Neural Networks
-│
-└── Deep Learning
+│   ├── Regression
+│   └── Classification
+└── Neural Networks
+    └── Backpropagation
 ```
 
-Each topic also contains its important mini-topics.
+### 2. AI-Curated YouTube Tutorial Search
+- **Query Optimization**: Formulates targeted YouTube search queries for specific subtopics.
+- **Metadata Extraction**: Fetches titles, channels, view counts, likes, upload dates, and durations using `yt-dlp`.
+- **LLM Ranking & Evaluation**: Evaluates candidate videos based on educational depth, clarity, and creator reputation rather than pure view count, returning top recommendations with reasons.
 
-This helps learners follow a logical progression.
+### 3. Grounded Notes Generation (LangGraph RAG)
+A dedicated agentic RAG pipeline built with **LangGraph**:
+- Performs targeted web searches (DuckDuckGo).
+- Scrapes text content from web pages.
+- Builds an in-memory **FAISS** vector index using `SentenceTransformers`.
+- Retrieves context passages and synthesizes structured Markdown notes.
+- **Grounding Check**: Verifies line-by-line similarity between generated notes and retrieved evidence, automatically dropping ungrounded or hallucinated statements.
+
+### 4. MongoDB Atlas Cloud Integration & Caching
+- **User Learning History**: Persists generated roadmaps, video lists, and notes in MongoDB Atlas under each user's profile (`user_email`).
+- **Instant Caching**: Re-accessing previously generated topics or subtopics fetches data instantly from MongoDB without repeating LLM calls or web scraping.
+- **OAuth Session Sync**: Connects with Google OAuth user sessions, defaulting to `guest@local` during local testing.
+
+### 5. Modern Two-Column UI (The Study Atlas)
+- **Left Sidebar**: Displays the user's past topic history, email badge, and a pinned **Logout button** at the bottom-left.
+- **Interactive Roadmap Navigation**: Clicking any historical main topic in the sidebar instantly loads its full subtopics dictionary grid.
+- **Redesigned Landing Page**: Sleek landing page featuring Google Sign-In authentication.
 
 ---
 
-## 2. Best YouTube Video Recommendations
-
-Instead of directly searching YouTube, the assistant performs multiple reasoning steps.
-
-### Step 1
-
-Generate an optimized YouTube search query using an LLM.
-
-Inputs:
-
-- Main Topic
-- Topic
-- Subtopic
-
-↓
-
-Example output:
+## 🚀 Architecture & Workflow
 
 ```
-Best Neural Networks tutorial for beginners
-with practical implementation
-```
-
-### Step 2
-
-Search YouTube using **yt-dlp**
-
-Metadata collected:
-
-- Title
-- Channel
-- Description
-- Views
-- Likes
-- Upload date
-- Duration
-- URL
-
-### Step 3
-
-An LLM ranks the search results by considering:
-
-- Educational quality
-- Relevance
-- Trusted creators
-- Completeness
-- Views
-- Likes
-- Description quality
-- Upload date
-
-instead of simply sorting by popularity.
-
-The API finally returns the **Top 3 videos** with explanations.
-
----
-
-## 3. Grounded Notes Generation (RAG)
-
-The project integrates a dedicated Notes Agent that generates grounded notes instead of hallucinating.
-
-The Notes Agent:
-
-- Searches the web
-- Scrapes relevant webpages
-- Builds a temporary vector database
-- Retrieves only relevant chunks
-- Generates notes strictly from retrieved evidence
-- Removes unsupported statements using an embedding-based grounding check
-- Produces Markdown notes with source URLs
-
-Unlike many RAG systems, the Notes Agent validates every generated line before saving the final notes. :contentReference[oaicite:1]{index=1}
-
----
-
-# Architecture
-
-```
-                        User
-
-                          │
-
-                          ▼
-
-                  FastAPI Backend
-
-      ┌──────────────┼───────────────┐
-
-      ▼              ▼               ▼
-
-Subtopic Agent   Video Agent     Notes Agent
-
-      │              │               │
-
-      ▼              ▼               ▼
-
-Groq LLM       yt-dlp Search    LangGraph RAG
-
-      │              │               │
-
-      ▼              ▼               ▼
-
-Structured     Ranked Videos    Markdown Notes
-Output
+                          User Interface (HTML/CSS/JS)
+                                       │
+                                       ▼
+                             FastAPI Backend Server
+                                       │
+             ┌─────────────────────────┼─────────────────────────┐
+             ▼                         ▼                         ▼
+    Subtopic Generator           Video Search Agent          Notes Agent
+  (Groq LLM Structured)          (yt-dlp + Groq LLM)       (LangGraph RAG)
+             │                         │                         │
+             └─────────────────────────┼─────────────────────────┘
+                                       │
+                                       ▼
+                             MongoDB Atlas Storage
+               (Roadmaps, Video Links, Notes, & User History)
 ```
 
 ---
 
-# Project Structure
+## 📁 Project Structure
 
-```
+```text
 Agentic-Learning-Assistant/
-
 │
-├── frontend/
-│   ├── index.html
-│   └── static/
-│       ├── style.css
-│       └── script.js
+├── db.py                       # MongoDB Atlas connection & helper functions
+├── main.py                     # FastAPI backend & Google OAuth routes
+├── subtopics_generator.py      # Subtopic roadmap generator
+├── yt_search_agent.py          # YouTube query generation, search, & LLM ranking
+├── requirements.txt            # Python dependencies (including motor & pymongo)
+├── .env.example                # Environment variables template
+├── README.md                   # Project documentation
 │
-├── notes_agent/
+├── notes_agent/                # LangGraph RAG Agent
+│   └── notes_agent/
+│       ├── main.py             # Notes Agent execution entrypoint
+│       ├── config.py           # Configuration & threshold settings
+│       ├── agent/              # State graph nodes, prompts, & workflow graph
+│       └── tools/              # Web search, scraper, & FAISS vectorstore
 │
-├── subtopics_generator.py
-│
-├── yt_search_agent.py
-│
-├── main.py
-│
-├── requirements.txt
-│
-└── README.md
+└── frontend/                   # Web Interface
+    ├── index.html              # Main atlas app dashboard & sidebar
+    ├── home.html               # Landing & login page
+    ├── error.html              # OAuth error display page
+    └── static/
+        ├── style.css           # Styling system & dark sidebar layout
+        └── script.js            # Frontend logic, history fetching, & API handler
 ```
 
 ---
 
-# Tech Stack
+## 🛠️ Tech Stack
 
-### Backend
-
-- FastAPI
-- Python
-- Pydantic
-
-### AI
-
-- LangChain
-- Groq LLM
-- Structured Outputs
-
-### Video Search
-
-- yt-dlp
-
-### Notes Generation
-
-- LangGraph
-- FAISS
-- Sentence Transformers
-- DuckDuckGo Search
-- BeautifulSoup
-
-### Frontend
-
-- HTML
-- CSS
-- JavaScript
+- **Backend**: Python 3.11+, FastAPI, Uvicorn, Starlette, Pydantic, Authlib
+- **Database**: MongoDB Atlas (`motor` async driver, `pymongo`)
+- **AI & Orchestration**: LangChain, LangGraph, Groq (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`)
+- **RAG & Search**: DuckDuckGo Search (`ddgs`), BeautifulSoup4, FAISS, Sentence-Transformers (`all-MiniLM-L6-v2`)
+- **Video Extraction**: `yt-dlp`
+- **Frontend**: HTML5, Vanilla CSS3 (Custom Design System), JavaScript (ES6+)
 
 ---
 
-# API Endpoints
+## 📡 API Endpoints
 
-## Generate Learning Roadmap
-
-```
+### 1. Generate Learning Roadmap
+```http
 POST /main
 ```
-
-Request
-
+**Request Body:**
 ```json
 {
-    "main_topic":"Machine Learning"
+  "main_topic": "Machine Learning",
+  "topic": "",
+  "sub_topic": ""
+}
+```
+**Response:**
+```json
+{
+  "Mathematics": ["Linear Algebra", "Calculus"],
+  "Supervised Learning": ["Regression", "Classification"]
 }
 ```
 
-Response
-
-```json
-{
-    "Mathematics":[
-        "Linear Algebra",
-        "Calculus"
-    ],
-
-    "Supervised Learning":[
-        "Regression",
-        "Classification"
-    ]
-}
-```
-
----
-
-## Get Best Videos
-
-```
+### 2. Get Ranked YouTube Videos
+```http
 POST /videos
 ```
-
-Request
-
+**Request Body:**
 ```json
 {
-    "main_topic":"Machine Learning",
-    "topic":"Neural Networks",
-    "sub_topic":"Backpropagation"
+  "main_topic": "Machine Learning",
+  "topic": "Neural Networks",
+  "sub_topic": "Backpropagation"
 }
 ```
-
-Returns
-
+**Response:**
 ```json
 [
-   {
-      "rank":1,
-      "title":"...",
-      "url":"...",
-      "reason":"..."
-   }
+  {
+    "rank": 1,
+    "title": "Neural Networks & Backpropagation Explained",
+    "url": "https://www.youtube.com/watch?v=...",
+    "reason": "Clear visual explanations with step-by-step mathematical breakdown."
+  }
 ]
 ```
 
----
-
-## Generate Notes
-
-```
+### 3. Generate Grounded Notes
+```http
 POST /notes
 ```
-
-Request
-
+**Request Body:**
 ```json
 {
-    "main_topic":"Machine Learning",
-    "topic":"Neural Networks",
-    "sub_topic":"Backpropagation"
+  "main_topic": "Machine Learning",
+  "topic": "Neural Networks",
+  "sub_topic": "Backpropagation"
+}
+```
+**Response:** Markdown notes text string backed by web evidence.
+
+### 4. Fetch User Learning History
+```http
+GET /api/history
+```
+**Response:**
+```json
+{
+  "history": [
+    { "main_topic": "Machine Learning", "created_at": "2026-07-26T15:00:00Z" }
+  ],
+  "user_email": "user@gmail.com"
 }
 ```
 
-Returns
-
+### 5. Fetch Topic from History
+```http
+GET /api/history/{main_topic}
 ```
-Path of generated Markdown notes
-```
+**Response:** Full stored document including roadmap and cached results.
 
 ---
 
-# Running the Project
+## ⚙️ Installation & Setup
 
-## Clone
-
+### 1. Clone the Repository
 ```bash
 git clone https://github.com/<your-username>/Agentic-Learning-Assistant.git
-
 cd Agentic-Learning-Assistant
 ```
 
----
-
-## Install Dependencies
-
+### 2. Install Dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
----
+### 3. Configure Environment Variables
+Create a `.env` file in the root directory:
+```env
+GROQ_API_KEY="your_groq_api_key"
+GROQ_API3_KEY="your_groq_api_key"
 
-## Create Environment Variables
+client_id="your_google_oauth_client_id"
+client_secret="your_google_oauth_client_secret"
 
-Create a `.env` file.
-
+MONGO_URI="mongodb+srv://<username>:<password>@cluster0.xxxx.mongodb.net/?retryWrites=true&w=majority"
+MONGO_DB_NAME="learning_assistant_db"
 ```
-GROQ_API_KEY=your_api_key
-```
 
----
-
-## Start the Server
-
+### 4. Start the Application
 ```bash
 uvicorn main:app --reload
 ```
 
-Open
-
-```
+Open your browser and navigate to:
+```text
 http://127.0.0.1:8000
 ```
-
----
-
-# Notes Agent Pipeline
-
-The integrated Notes Agent follows the workflow below:
-
-```
-plan_queries
-
-      │
-
-      ▼
-
-web_search
-
-      │
-
-      ▼
-
-scrape
-
-      │
-
-      ▼
-
-build_vector_index
-
-      │
-
-      ▼
-
-retrieve
-
-      │
-
-      ▼
-
-generate_notes
-
-      │
-
-      ▼
-
-grounding_check
-
-      │
-
-      ▼
-
-save_markdown
-```
-
-The vector database is rebuilt for every request, ensuring fresh retrieval without relying on stale knowledge. :contentReference[oaicite:2]{index=2}
-
----
-
-# Future Improvements
-
-- User authentication
-- Learning progress tracking
-- Personalized study plans
-- Quiz generation
-- Flashcards
-- PDF export
-- Video transcript summarization
-- Multi-language support
-- Cloud deployment
-- Persistent vector database
-
----
-
-# Why This Project?
-
-Most educational assistants either:
-
-- search YouTube,
-- generate notes,
-- or produce learning roadmaps.
-
-This project combines all three into a single AI-powered workflow.
-
-Instead of giving isolated answers, it guides learners through an organized learning journey by:
-
-- generating a structured roadmap,
-- recommending high-quality learning resources,
-- producing grounded notes backed by retrieved evidence.
-
----
-

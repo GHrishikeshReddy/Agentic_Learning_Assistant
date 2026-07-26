@@ -1,5 +1,5 @@
 // ---------- Config ----------
-const API_BASE = ""; // same-origin; change to e.g. "http://localhost:8000" if serving frontend separately
+const API_BASE = ""; // same-origin
 
 // ---------- Elements ----------
 const form = document.getElementById("search-form");
@@ -9,6 +9,8 @@ const statusBar = document.getElementById("status-bar");
 const results = document.getElementById("results");
 const topicsContainer = document.getElementById("topics-container");
 const emptyState = document.getElementById("empty-state");
+const historyList = document.getElementById("history-list");
+const userInfo = document.getElementById("user-info");
 
 const modalOverlay = document.getElementById("modal-overlay");
 const modalClose = document.getElementById("modal-close");
@@ -35,11 +37,88 @@ function setLoadingSubmit(isLoading) {
     : `<span>Chart it</span>`;
 }
 
+// ---------- History Management ----------
+async function loadHistory() {
+  try {
+    const res = await fetch(`${API_BASE}/api/history`);
+    if (!res.ok) return;
+    const data = await res.json();
+    
+    if (data.user_email && userInfo) {
+      userInfo.textContent = data.user_email;
+    }
+
+    renderHistorySidebar(data.history || []);
+  } catch (err) {
+    console.warn("Could not fetch learning history:", err);
+  }
+}
+
+function renderHistorySidebar(historyItems) {
+  if (!historyList) return;
+  historyList.innerHTML = "";
+
+  if (!historyItems.length) {
+    historyList.innerHTML = `<li class="history-empty">No past topics found.</li>`;
+    return;
+  }
+
+  historyItems.forEach((item) => {
+    const topicName = item.main_topic;
+    const li = document.createElement("li");
+    li.className = "history-item";
+    if (topicName === currentMainTopic) {
+      li.classList.add("active");
+    }
+
+    li.innerHTML = `
+      <span class="history-item-icon">❖</span>
+      <span>${escapeHtml(topicName)}</span>
+    `;
+
+    li.addEventListener("click", () => {
+      selectHistoryTopic(topicName);
+    });
+
+    historyList.appendChild(li);
+  });
+}
+
+async function selectHistoryTopic(mainTopic) {
+  currentMainTopic = mainTopic;
+  input.value = mainTopic;
+
+  // Highlight active history item in sidebar
+  document.querySelectorAll(".history-item").forEach((el) => {
+    if (el.textContent.includes(mainTopic)) {
+      el.classList.add("active");
+    } else {
+      el.classList.remove("active");
+    }
+  });
+
+  setStatus(`Loading stored roadmap for "${mainTopic}"…`);
+  results.classList.add("hidden");
+  emptyState.classList.add("hidden");
+
+  try {
+    const res = await fetch(`${API_BASE}/api/history/${encodeURIComponent(mainTopic)}`);
+    if (!res.ok) throw new Error("Failed to load topic from database.");
+    const data = await res.json();
+
+    if (data.roadmap) {
+      const topics = normalizeTopics(data.roadmap);
+      renderTopics(topics);
+      setStatus("");
+    } else if (data.error) {
+      throw new Error(data.error);
+    }
+  } catch (err) {
+    setStatus(`Couldn't load topic history: ${err.message}`, true);
+  }
+}
+
 // ---------- Normalize backend response shapes ----------
-// Your /main endpoint's exact JSON shape isn't known here, so this function
-// accepts several common shapes and converts them into:
-//   [ { topic: "Topic name", subTopics: ["sub1", "sub2", ...] }, ... ]
-// Adjust this if your actual response looks different.
 function normalizeTopics(raw) {
   if (!raw) return [];
 
@@ -192,6 +271,7 @@ form.addEventListener("submit", async (e) => {
     const topics = normalizeTopics(data);
     renderTopics(topics);
     setStatus("");
+    await loadHistory();
   } catch (err) {
     setStatus(`Couldn't chart that topic: ${err.message}`, true);
   } finally {
@@ -247,8 +327,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeModal();
 });
 
-// videos response: assumed to be a list of video objects, or list of URL strings.
-// Handles either { title, url, thumbnail } objects or plain strings.
+// videos response renderer
 function renderVideos(subTopic, data) {
   const list = Array.isArray(data) ? data : data.videos || [];
 
@@ -271,12 +350,14 @@ function renderVideos(subTopic, data) {
       const url = v.url || v.link || "#";
       const thumb = v.thumbnail || v.thumb || "";
       const channel = v.channel || v.author || "";
+      const reason = v.reason ? `<p class="video-reason"><em>${escapeHtml(v.reason)}</em></p>` : "";
       return `
         <div class="video-item">
           ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />` : ""}
           <div class="video-meta">
             <a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>
             ${channel ? `<p>${escapeHtml(channel)}</p>` : ""}
+            ${reason}
           </div>
         </div>`;
     })
@@ -285,15 +366,12 @@ function renderVideos(subTopic, data) {
   modalContent.innerHTML = `<h2>${escapeHtml(subTopic)}</h2>${items}`;
 }
 
-// notes response: assumed to be either a file path string, or an object
-// containing a path and/or the note text itself. Adjust field names below
-// (e.g. data.notes, data.content) to match what run() actually returns.
+// notes response renderer
 function renderNotes(subTopic, data) {
   let path = null;
   let text = null;
 
   if (typeof data === "string") {
-    // Heuristic: looks like a filesystem path vs. actual note content
     if (data.length < 300 && /[\\/]/.test(data)) {
       path = data;
     } else {
@@ -317,3 +395,8 @@ function renderNotes(subTopic, data) {
 
   modalContent.innerHTML = html;
 }
+
+// Initialize history on load
+document.addEventListener("DOMContentLoaded", () => {
+  loadHistory();
+});

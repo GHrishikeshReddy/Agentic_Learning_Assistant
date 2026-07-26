@@ -13,7 +13,8 @@ from langchain_groq import ChatGroq
 # Load API Key
 # -----------------------------
 load_dotenv()
-
+import os
+api_key = os.getenv("GROQ_API3_KEY")
 
 # -----------------------------
 # LLM Output Schema
@@ -32,7 +33,7 @@ class BestVideos(BaseModel):
 # -----------------------------
 # Search YouTube
 # -----------------------------
-def search_youtube(query: str, num_results: int = 10):
+def search_youtube(query: str, num_results: int = 5):
 
     ydl_opts = {
         "quiet": True,
@@ -79,8 +80,9 @@ def search_youtube(query: str, num_results: int = 10):
 def recommend_best_videos(query: str, videos):
 
     llm = ChatGroq(
-        model="meta-llama/llama-4-scout-17b-16e-instruct",
-        temperature=0,
+        model="llama-3.1-8b-instant",
+        #temperature=0,
+        api_key=api_key
     )
 
     structured_llm = llm.with_structured_output(BestVideos)
