@@ -64,7 +64,7 @@ oauth.register(
     client_secret=CLIENT_SECRET,
     client_kwargs={
         "scope": "openid email profile",
-        "redirect_uri": "https://went-overcome-checking-missouri.trycloudflare.com/auth",
+        "redirect_uri": "https://agenticlearningassistant-production-984a.up.railway.app/auth",
     },
 )
 
