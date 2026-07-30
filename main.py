@@ -64,11 +64,11 @@ oauth.register(
     client_secret=CLIENT_SECRET,
     client_kwargs={
         "scope": "openid email profile",
-        "redirect_uri": "http://localhost:8000/auth",
+        "redirect_uri": "https://went-overcome-checking-missouri.trycloudflare.com/auth",
     },
 )
 
-
+ 
 class Query(BaseModel):
     main_topic: str
     topic: str
@@ -109,6 +109,7 @@ def root(request: Request):
 @app.get("/login")
 async def login(request: Request):
     url = request.url_for("auth")
+    print("Redirect URI:", url)
     return await oauth.google.authorize_redirect(request, url)
 
 
