@@ -1,18 +1,26 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
 from pathlib import Path
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 from starlette.middleware.sessions import SessionMiddleware
-from authlib.integrations.starlette_client import OAuth, OAuthError
+
+import jwt
+import bcrypt
+import os
+from datetime import datetime, timedelta, timezone
+from dotenv import load_dotenv
 
 from subtopics_generator import subtopics_generator
 from yt_search_agent import get_best_videos
 from notes_agent.notes_agent.main import run
 from db import (
+    create_user,
+    get_user,
     get_user_history,
     get_main_topic_document,
     save_main_topic_roadmap,
@@ -22,18 +30,16 @@ from db import (
     save_cached_notes,
 )
 
-import os
-from dotenv import load_dotenv
-
 # loading env variables
 load_dotenv()
 
-CLIENT_ID = os.getenv("client_id")
-CLIENT_SECRET = os.getenv("client_secret")
+JWT_SECRET = os.getenv("JWT_SECRET", "super-secret-jwt-key")
+JWT_ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
 app = FastAPI()
 
-# Allow the frontend to call the API. Tighten allow_origins in production.
+# Allow the frontend to call the API
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -41,6 +47,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 app.add_middleware(
     SessionMiddleware,
     secret_key="**d%$&*(***)[]",
@@ -54,86 +61,104 @@ app.mount("/static", StaticFiles(directory=FRONTEND_DIR / "static"), name="stati
 
 templates = Jinja2Templates(directory=FRONTEND_DIR)
 
-# OAuth Configuration
-oauth = OAuth()
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
-oauth.register(
-    name="google",
-    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-    client_id=CLIENT_ID,
-    client_secret=CLIENT_SECRET,
-    client_kwargs={
-        "scope": "openid email profile",
-        "redirect_uri": "https://agenticlearningassistant-production-984a.up.railway.app/auth",
-    },
-)
-
- 
+# Models
 class Query(BaseModel):
     main_topic: str
     topic: str
     sub_topic: str
 
+class AuthUser(BaseModel):
+    user_id: str
+    password: str
 
-def get_user_email(request: Request) -> str:
-    """Returns the email of logged-in user, or defaults to guest@local for unauthenticated local testing."""
-    user = request.session.get("user")
-    if user and isinstance(user, dict) and user.get("email"):
-        return user["email"]
-    return "guest@local"
+# Helpers for JWT and Password
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
 
+def get_password_hash(password: str) -> str:
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(password.encode('utf-8'), salt).decode('utf-8')
 
-# routes
+def create_access_token(data: dict, expires_delta: timedelta | None = None):
+    to_encode = data.copy()
+    if expires_delta:
+        expire = datetime.now(timezone.utc) + expires_delta
+    else:
+        expire = datetime.now(timezone.utc) + timedelta(minutes=15)
+    to_encode.update({"exp": expire})
+    encoded_jwt = jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return encoded_jwt
+
+# Dependency
+async def get_current_user(token: str = Depends(oauth2_scheme)):
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+    except jwt.PyJWTError:
+        raise credentials_exception
+    
+    user = await get_user(user_id)
+    if user is None:
+        raise credentials_exception
+    return user_id
+
+# Routes
 @app.get("/")
 def index(request: Request):
-    user = request.session.get("user")
-    if user:
-        return RedirectResponse("welcome")
-
     return templates.TemplateResponse(
         request=request,
         name="home.html",
         context={},
     )
 
-
 @app.get("/welcome")
 def root(request: Request):
-    user = request.session.get("user")
-    if not user:
-        return RedirectResponse("/")
-    # Serves the frontend's index page instead of the old JSON welcome message.
+    # This is protected via frontend redirecting if no token is found in localStorage
     return FileResponse(FRONTEND_DIR / "index.html")
 
-
-@app.get("/login")
-async def login(request: Request):
-    url = request.url_for("auth")
-    print("Redirect URI:", url)
-    return await oauth.google.authorize_redirect(request, url)
-
-
-@app.get("/auth")
-async def auth(request: Request):
-    try:
-        token = await oauth.google.authorize_access_token(request)
-    except OAuthError as e:
-        return templates.TemplateResponse(
-            name="error.html", context={"request": request, "error": e.error}
+# Auth API Endpoints
+@app.post("/api/auth/signup", status_code=status.HTTP_201_CREATED)
+async def signup(user_data: AuthUser):
+    hashed_password = get_password_hash(user_data.password)
+    success = await create_user(user_data.user_id, hashed_password)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User ID already exists"
         )
-    user = token.get("userinfo")
-    if user:
-        request.session["user"] = dict(user)
-    return RedirectResponse("welcome")
+    
+    # Generate token immediately after signup to auto-login
+    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = create_access_token(
+        data={"sub": user_data.user_id}, expires_delta=access_token_expires
+    )
+    return {"access_token": access_token, "token_type": "bearer", "user_id": user_data.user_id}
 
 
-@app.get("/logout")
-def logout(request: Request):
-    if "user" in request.session:
-        request.session.pop("user")
-    request.session.clear()
-    return RedirectResponse("/")
-
+@app.post("/api/auth/login")
+async def login(user_data: AuthUser):
+    user = await get_user(user_data.user_id)
+    if not user or not verify_password(user_data.password, user["password"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect User ID or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = create_access_token(
+        data={"sub": user.get("user_id")}, expires_delta=access_token_expires
+    )
+    return {"access_token": access_token, "token_type": "bearer", "user_id": user.get("user_id")}
 
 @app.get("/api")
 def api_info():
@@ -142,29 +167,24 @@ def api_info():
 
 # MongoDB History Endpoints
 @app.get("/api/history")
-async def get_history(request: Request):
-    user_email = get_user_email(request)
-    history = await get_user_history(user_email)
-    return {"history": history, "user_email": user_email}
-
+async def get_history(user_id: str = Depends(get_current_user)):
+    history = await get_user_history(user_id)
+    return {"history": history, "user_id": user_id}
 
 @app.get("/api/history/{main_topic}")
-async def get_topic_history(main_topic: str, request: Request):
-    user_email = get_user_email(request)
-    doc = await get_main_topic_document(user_email, main_topic)
+async def get_topic_history(main_topic: str, user_id: str = Depends(get_current_user)):
+    doc = await get_main_topic_document(user_id, main_topic)
     if doc:
         return doc
-    return {"error": "Main topic record not found in MongoDB."}
-
+    raise HTTPException(status_code=404, detail="Main topic record not found in MongoDB.")
 
 # Main Generation Endpoints with MongoDB Atlas Caching
 @app.post("/main")
-async def create_subtopics(query: Query, request: Request):
-    user_email = get_user_email(request)
+async def create_subtopics(query: Query, user_id: str = Depends(get_current_user)):
     main_topic = query.main_topic.strip()
 
     # Check MongoDB Atlas first
-    existing_doc = await get_main_topic_document(user_email, main_topic)
+    existing_doc = await get_main_topic_document(user_id, main_topic)
     if existing_doc and "roadmap" in existing_doc:
         return existing_doc["roadmap"]
 
@@ -172,18 +192,16 @@ async def create_subtopics(query: Query, request: Request):
     result = subtopics_generator(main_topic)
 
     # Save to MongoDB Atlas
-    await save_main_topic_roadmap(user_email, main_topic, result)
+    await save_main_topic_roadmap(user_id, main_topic, result)
     return result
 
-
 @app.post("/videos")
-async def get_video(query: Query, request: Request):
-    user_email = get_user_email(request)
+async def get_video(query: Query, user_id: str = Depends(get_current_user)):
     main_topic = query.main_topic.strip()
     key = f"{main_topic}_{query.topic}_{query.sub_topic}"
 
     # Check MongoDB Atlas cache first
-    cached = await get_cached_videos(user_email, main_topic, key)
+    cached = await get_cached_videos(user_id, main_topic, key)
     if cached is not None:
         return cached
 
@@ -192,18 +210,16 @@ async def get_video(query: Query, request: Request):
     video_list = videos_res.videos if hasattr(videos_res, "videos") else videos_res
 
     # Save to MongoDB Atlas
-    await save_cached_videos(user_email, main_topic, key, video_list)
+    await save_cached_videos(user_id, main_topic, key, video_list)
     return video_list
 
-
 @app.post("/notes")
-async def get_notes(query: Query, request: Request):
-    user_email = get_user_email(request)
+async def get_notes(query: Query, user_id: str = Depends(get_current_user)):
     main_topic = query.main_topic.strip()
     key = f"{main_topic}_{query.topic}_{query.sub_topic}"
 
     # Check MongoDB Atlas cache first
-    cached = await get_cached_notes(user_email, main_topic, key)
+    cached = await get_cached_notes(user_id, main_topic, key)
     if cached is not None:
         return cached
 
@@ -212,5 +228,5 @@ async def get_notes(query: Query, request: Request):
     notes_content = run(task)
 
     # Save to MongoDB Atlas
-    await save_cached_notes(user_email, main_topic, key, notes_content)
+    await save_cached_notes(user_id, main_topic, key, notes_content)
     return notes_content

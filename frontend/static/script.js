@@ -1,6 +1,26 @@
 // ---------- Config ----------
 const API_BASE = ""; // same-origin
 
+// ---------- Auth Helpers ----------
+function getAuthToken() {
+  return localStorage.getItem('auth_token');
+}
+
+function setAuthToken(token, userId) {
+  localStorage.setItem('auth_token', token);
+  localStorage.setItem('user_id', userId);
+}
+
+function clearAuth() {
+  localStorage.removeItem('auth_token');
+  localStorage.removeItem('user_id');
+}
+
+const authHeaders = () => {
+  const token = getAuthToken();
+  return token ? { "Authorization": `Bearer ${token}` } : {};
+};
+
 // ---------- Elements ----------
 const form = document.getElementById("search-form");
 const input = document.getElementById("topic-input");
@@ -21,6 +41,7 @@ let currentMainTopic = "";
 
 // ---------- Status helpers ----------
 function setStatus(message, isError = false) {
+  if (!statusBar) return;
   if (!message) {
     statusBar.classList.add("hidden");
     return;
@@ -31,6 +52,7 @@ function setStatus(message, isError = false) {
 }
 
 function setLoadingSubmit(isLoading) {
+  if (!submitBtn) return;
   submitBtn.disabled = isLoading;
   submitBtn.innerHTML = isLoading
     ? `<span class="spinner"></span> Charting…`
@@ -40,12 +62,19 @@ function setLoadingSubmit(isLoading) {
 // ---------- History Management ----------
 async function loadHistory() {
   try {
-    const res = await fetch(`${API_BASE}/api/history`);
+    const res = await fetch(`${API_BASE}/api/history`, {
+      headers: { ...authHeaders() }
+    });
+    if (res.status === 401 || res.status === 403) {
+      clearAuth();
+      window.location.href = "/";
+      return;
+    }
     if (!res.ok) return;
     const data = await res.json();
     
-    if (data.user_email && userInfo) {
-      userInfo.textContent = data.user_email;
+    if (data.user_id && userInfo) {
+      userInfo.textContent = data.user_id;
     }
 
     renderHistorySidebar(data.history || []);
@@ -86,7 +115,7 @@ function renderHistorySidebar(historyItems) {
 
 async function selectHistoryTopic(mainTopic) {
   currentMainTopic = mainTopic;
-  input.value = mainTopic;
+  if (input) input.value = mainTopic;
 
   // Highlight active history item in sidebar
   document.querySelectorAll(".history-item").forEach((el) => {
@@ -98,11 +127,18 @@ async function selectHistoryTopic(mainTopic) {
   });
 
   setStatus(`Loading stored roadmap for "${mainTopic}"…`);
-  results.classList.add("hidden");
-  emptyState.classList.add("hidden");
+  if (results) results.classList.add("hidden");
+  if (emptyState) emptyState.classList.add("hidden");
 
   try {
-    const res = await fetch(`${API_BASE}/api/history/${encodeURIComponent(mainTopic)}`);
+    const res = await fetch(`${API_BASE}/api/history/${encodeURIComponent(mainTopic)}`, {
+      headers: { ...authHeaders() }
+    });
+    if (res.status === 401 || res.status === 403) {
+      clearAuth();
+      window.location.href = "/";
+      return;
+    }
     if (!res.ok) throw new Error("Failed to load topic from database.");
     const data = await res.json();
 
@@ -160,16 +196,17 @@ function letterFor(index) {
 }
 
 function renderTopics(topics) {
+  if (!topicsContainer) return;
   topicsContainer.innerHTML = "";
 
   if (!topics.length) {
-    emptyState.classList.remove("hidden");
-    results.classList.add("hidden");
+    if (emptyState) emptyState.classList.remove("hidden");
+    if (results) results.classList.add("hidden");
     return;
   }
 
-  emptyState.classList.add("hidden");
-  results.classList.remove("hidden");
+  if (emptyState) emptyState.classList.add("hidden");
+  if (results) results.classList.remove("hidden");
 
   topics.forEach((topicObj, idx) => {
     const block = document.createElement("div");
@@ -237,9 +274,17 @@ function escapeHtml(str) {
 async function postJSON(path, body) {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { 
+      "Content-Type": "application/json",
+      ...authHeaders()
+    },
     body: JSON.stringify(body),
   });
+  if (res.status === 401 || res.status === 403) {
+    clearAuth();
+    window.location.href = "/";
+    throw new Error("Unauthorized");
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -251,33 +296,37 @@ async function postJSON(path, body) {
   return res.json();
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const mainTopic = input.value.trim();
-  if (!mainTopic) return;
+if (form) {
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const mainTopic = input.value.trim();
+    if (!mainTopic) return;
 
-  currentMainTopic = mainTopic;
-  setLoadingSubmit(true);
-  setStatus(`Mapping out "${mainTopic}"…`);
-  results.classList.add("hidden");
-  emptyState.classList.add("hidden");
+    currentMainTopic = mainTopic;
+    setLoadingSubmit(true);
+    setStatus(`Mapping out "${mainTopic}"…`);
+    results.classList.add("hidden");
+    emptyState.classList.add("hidden");
 
-  try {
-    const data = await postJSON("/main", {
-      main_topic: mainTopic,
-      topic: "",
-      sub_topic: "",
-    });
-    const topics = normalizeTopics(data);
-    renderTopics(topics);
-    setStatus("");
-    await loadHistory();
-  } catch (err) {
-    setStatus(`Couldn't chart that topic: ${err.message}`, true);
-  } finally {
-    setLoadingSubmit(false);
-  }
-});
+    try {
+      const data = await postJSON("/main", {
+        main_topic: mainTopic,
+        topic: "",
+        sub_topic: "",
+      });
+      const topics = normalizeTopics(data);
+      renderTopics(topics);
+      setStatus("");
+      await loadHistory();
+    } catch (err) {
+      if (err.message !== "Unauthorized") {
+        setStatus(`Couldn't chart that topic: ${err.message}`, true);
+      }
+    } finally {
+      setLoadingSubmit(false);
+    }
+  });
+}
 
 async function fetchVideos(topic, subTopic) {
   openModal("Videos", `<p class="modal-loading"><span class="spinner"></span> Finding videos for “${escapeHtml(subTopic)}”…</p>`);
@@ -289,7 +338,11 @@ async function fetchVideos(topic, subTopic) {
     });
     renderVideos(subTopic, data);
   } catch (err) {
-    modalContent.innerHTML = `<p class="modal-error">Couldn't load videos: ${escapeHtml(err.message)}</p>`;
+    if (err.message !== "Unauthorized") {
+      modalContent.innerHTML = `<p class="modal-error">Couldn't load videos: ${escapeHtml(err.message)}</p>`;
+    } else {
+      closeModal();
+    }
   }
 }
 
@@ -303,26 +356,34 @@ async function fetchNotes(topic, subTopic) {
     });
     renderNotes(subTopic, data);
   } catch (err) {
-    modalContent.innerHTML = `<p class="modal-error">Couldn't generate notes: ${escapeHtml(err.message)}</p>`;
+    if (err.message !== "Unauthorized") {
+      modalContent.innerHTML = `<p class="modal-error">Couldn't generate notes: ${escapeHtml(err.message)}</p>`;
+    } else {
+      closeModal();
+    }
   }
 }
 
 // ---------- Modal rendering ----------
 function openModal(kind, initialHtml) {
+  if (!modalHeader) return;
   modalHeader.textContent = kind;
   modalContent.innerHTML = initialHtml;
   modalOverlay.classList.remove("hidden");
 }
 
 function closeModal() {
+  if (!modalOverlay) return;
   modalOverlay.classList.add("hidden");
   modalContent.innerHTML = "";
 }
 
-modalClose.addEventListener("click", closeModal);
-modalOverlay.addEventListener("click", (e) => {
-  if (e.target === modalOverlay) closeModal();
-});
+if (modalClose) modalClose.addEventListener("click", closeModal);
+if (modalOverlay) {
+  modalOverlay.addEventListener("click", (e) => {
+    if (e.target === modalOverlay) closeModal();
+  });
+}
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeModal();
 });
@@ -396,7 +457,77 @@ function renderNotes(subTopic, data) {
   modalContent.innerHTML = html;
 }
 
-// Initialize history on load
+// ---------- App Initialization ----------
 document.addEventListener("DOMContentLoaded", () => {
-  loadHistory();
+  // 1. Setup Auth logic on Home Page
+  const authForm = document.getElementById("auth-form");
+  if (authForm) {
+    let mode = 'login'; // login or signup
+    const showLoginBtn = document.getElementById("show-login");
+    const showSignupBtn = document.getElementById("show-signup");
+    const authSubmitBtn = document.getElementById("auth-submit");
+    const authError = document.getElementById("auth-error");
+
+    showLoginBtn.addEventListener("click", () => {
+      mode = 'login';
+      showLoginBtn.classList.add("active");
+      showSignupBtn.classList.remove("active");
+      authSubmitBtn.textContent = "Log In";
+      authError.classList.add("hidden");
+    });
+
+    showSignupBtn.addEventListener("click", () => {
+      mode = 'signup';
+      showSignupBtn.classList.add("active");
+      showLoginBtn.classList.remove("active");
+      authSubmitBtn.textContent = "Sign Up";
+      authError.classList.add("hidden");
+    });
+
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      authError.classList.add("hidden");
+      const userId = document.getElementById("auth-user-id").value.trim();
+      const password = document.getElementById("auth-password").value;
+      
+      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/signup';
+      try {
+        const res = await fetch(`${API_BASE}${endpoint}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId, password: password }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Authentication failed");
+        }
+        setAuthToken(data.access_token, data.user_id);
+        window.location.href = "/welcome";
+      } catch (err) {
+        authError.textContent = err.message;
+        authError.classList.remove("hidden");
+      }
+    });
+  }
+
+  // 2. Redirect logic and Dashboard setup
+  const isDashboard = window.location.pathname === "/welcome" || window.location.pathname === "/welcome/";
+  
+  // If on /welcome (index.html) and no token, redirect home
+  if (isDashboard && !getAuthToken()) {
+    window.location.href = "/";
+  } else if (isDashboard) {
+    // If on dashboard and authenticated, load history
+    loadHistory();
+  }
+
+  // 3. Logout logic
+  const logoutBtn = document.querySelector(".logout-btn");
+  if (logoutBtn) {
+    logoutBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      clearAuth();
+      window.location.href = "/";
+    });
+  }
 });
